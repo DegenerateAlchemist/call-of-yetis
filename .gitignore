@@ -1,0 +1,24 @@
+node_modules/
+**/node_modules/
+dist/
+move/build/
+.data/
+.env
+.env.*
+!.env.example
+.DS_Store
+**/.DS_Store
+*.log
+*.tmp.*
+.vercel/
+coverage/
+*.mp4
+*.MP4
+intro/
+cod-screenshots/
+# raw Mixamo clips may be used in the game but not redistributed as files
+tools/yeti/clips/
+
+# voice service key, never commit
+ai84-key.txt
+*-key.txt
