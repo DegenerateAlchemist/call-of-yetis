@@ -1,0 +1,387 @@
+import { SuiGrpcClient } from '@mysten/sui/grpc';
+import { Transaction } from '@mysten/sui/transactions';
+import { isValidSuiAddress } from '@mysten/sui/utils';
+import { toMist } from './amount';
+import type { LiftPass } from './LiftPass';
+
+export type RankTier = 'Rookie' | 'Powder' | 'Alpine' | 'Apex';
+
+/** Official mainnet $LOFI coin type on Sui. */
+export const LOFI_MAINNET_COIN_TYPE =
+  '0xf22da9a24ad027cccb5f2d496cbe91de953d363513db08a3a734d361c7c17503::LOFI::LOFI';
+
+const STORAGE_KEY = 'coy_arena_stats_v1';
+
+export interface ArenaStats {
+  callsign: string;
+  kills: number;
+  wins: number;
+  boomboxSecs: number;
+  unsyncedKills: number;
+  unsyncedWins: number;
+  unsyncedBoomboxSecs: number;
+  rankTier: RankTier;
+  glacierSkin: boolean;
+  lofiHolder: boolean;
+  passObjectId: string | null;
+}
+
+export interface ArenaActionResult {
+  mode: 'onchain' | 'preview';
+  ok: boolean;
+  message: string;
+  digest?: string | null;
+}
+
+/** Computes tactical Alpine Resort rank tier (matches Move `call_of_yetis::arena::compute_rank_tier`). */
+export function computeRankTier(kills: number, wins: number): RankTier {
+  if (wins >= 10 || kills >= 100) return 'Apex';
+  if (wins >= 5 || kills >= 40) return 'Alpine';
+  if (wins >= 1 || kills >= 10) return 'Powder';
+  return 'Rookie';
+}
+
+/**
+ * Glacier Weapon Skin unlocks once the player has:
+ * - at least 1 win, OR
+ * - at least 5 knockouts, OR
+ * - verified a mainnet $LOFI balance, OR
+ * - an on-chain LiftPassNFT with `glacier_skin = true`.
+ */
+export function hasGlacierSkinUnlock(params: {
+  kills: number;
+  wins: number;
+  lofiHolder?: boolean;
+  onChainGlacier?: boolean;
+}): boolean {
+  return (
+    params.wins >= 1 ||
+    params.kills >= 5 ||
+    Boolean(params.lofiHolder) ||
+    Boolean(params.onChainGlacier)
+  );
+}
+
+/** Returns configured `VITE_ARENA_PACKAGE_ID` when published, or `null` for preview mode. */
+export function getArenaPackageId(envOverride?: Record<string, string | undefined>): string | null {
+  const raw =
+    envOverride?.VITE_ARENA_PACKAGE_ID ??
+    (typeof import.meta !== 'undefined'
+      ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_ARENA_PACKAGE_ID
+      : undefined);
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed || /^0x0+$/.test(trimmed)) return null;
+  if (!/^0x[0-9a-fA-F]{1,64}$/.test(trimmed)) return null;
+  return trimmed;
+}
+
+// ---- Local reactive store (synced across Lobby, PassOffice and Viewmodel)
+
+const listeners = new Set<() => void>();
+
+function defaultStats(): ArenaStats {
+  return {
+    callsign: 'Yeti',
+    kills: 0,
+    wins: 0,
+    boomboxSecs: 0,
+    unsyncedKills: 0,
+    unsyncedWins: 0,
+    unsyncedBoomboxSecs: 0,
+    rankTier: 'Rookie',
+    glacierSkin: false,
+    lofiHolder: false,
+    passObjectId: null,
+  };
+}
+
+function readStored(): ArenaStats {
+  try {
+    if (typeof localStorage === 'undefined') return defaultStats();
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return defaultStats();
+    const parsed = JSON.parse(raw) as Partial<ArenaStats>;
+    const kills = Math.max(0, Number(parsed.kills) || 0);
+    const wins = Math.max(0, Number(parsed.wins) || 0);
+    const boomboxSecs = Math.max(0, Number(parsed.boomboxSecs) || 0);
+    const lofiHolder = Boolean(parsed.lofiHolder);
+    const glacierSkin = hasGlacierSkinUnlock({
+      kills,
+      wins,
+      lofiHolder,
+      onChainGlacier: Boolean(parsed.glacierSkin),
+    });
+    return {
+      callsign: typeof parsed.callsign === 'string' && parsed.callsign ? parsed.callsign : 'Yeti',
+      kills,
+      wins,
+      boomboxSecs,
+      unsyncedKills: Math.max(0, Number(parsed.unsyncedKills) || 0),
+      unsyncedWins: Math.max(0, Number(parsed.unsyncedWins) || 0),
+      unsyncedBoomboxSecs: Math.max(0, Number(parsed.unsyncedBoomboxSecs) || 0),
+      rankTier: computeRankTier(kills, wins),
+      glacierSkin,
+      lofiHolder,
+      passObjectId: typeof parsed.passObjectId === 'string' && parsed.passObjectId ? parsed.passObjectId : null,
+    };
+  } catch {
+    return defaultStats();
+  }
+}
+
+let currentStats: ArenaStats = readStored();
+
+function persist(next: ArenaStats) {
+  currentStats = next;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // Ignore storage errors in private browsing.
+  }
+  for (const fn of listeners) fn();
+}
+
+export function getArenaStats(): ArenaStats {
+  return currentStats;
+}
+
+export function subscribeArenaStats(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+/** Updates local career stats after a finished match and unlocks Glacier Weapon Skin when eligible. */
+export function recordLocalMatchProgress(params: {
+  callsign?: string;
+  killsAdded: number;
+  won: boolean;
+  boomboxAdded: number;
+}): ArenaStats {
+  const kills = currentStats.kills + Math.max(0, Math.floor(params.killsAdded));
+  const wins = currentStats.wins + (params.won ? 1 : 0);
+  const boomboxSecs = currentStats.boomboxSecs + Math.max(0, Math.floor(params.boomboxAdded));
+  const next: ArenaStats = {
+    ...currentStats,
+    callsign: params.callsign?.trim() || currentStats.callsign,
+    kills,
+    wins,
+    boomboxSecs,
+    unsyncedKills: currentStats.unsyncedKills + Math.max(0, Math.floor(params.killsAdded)),
+    unsyncedWins: currentStats.unsyncedWins + (params.won ? 1 : 0),
+    unsyncedBoomboxSecs: currentStats.unsyncedBoomboxSecs + Math.max(0, Math.floor(params.boomboxAdded)),
+    rankTier: computeRankTier(kills, wins),
+    glacierSkin: hasGlacierSkinUnlock({
+      kills,
+      wins,
+      lofiHolder: currentStats.lofiHolder,
+      onChainGlacier: currentStats.glacierSkin,
+    }),
+  };
+  persist(next);
+  return next;
+}
+
+export function setLofiHolderStatus(verified: boolean): ArenaStats {
+  const next: ArenaStats = {
+    ...currentStats,
+    lofiHolder: verified,
+    glacierSkin: hasGlacierSkinUnlock({
+      kills: currentStats.kills,
+      wins: currentStats.wins,
+      lofiHolder: verified,
+      onChainGlacier: currentStats.glacierSkin,
+    }),
+  };
+  persist(next);
+  return next;
+}
+
+export function setPassObjectId(passObjectId: string | null): ArenaStats {
+  const next: ArenaStats = { ...currentStats, passObjectId };
+  persist(next);
+  return next;
+}
+
+// ---- Move Transaction Builders
+
+export function buildMintPassTx(packageId: string, callsign: string, sender: string): Transaction {
+  const tx = new Transaction();
+  tx.setSender(sender);
+  tx.moveCall({
+    target: `${packageId}::arena::mint_pass`,
+    arguments: [tx.pure.string(callsign.trim() || 'Yeti')],
+  });
+  return tx;
+}
+
+export function buildRecordMatchTx(
+  packageId: string,
+  passObjectId: string,
+  killsAdded: number,
+  won: boolean,
+  boomboxAdded: number,
+  sender: string,
+): Transaction {
+  const tx = new Transaction();
+  tx.setSender(sender);
+  tx.moveCall({
+    target: `${packageId}::arena::record_match`,
+    arguments: [
+      tx.object(passObjectId),
+      tx.pure.u64(BigInt(Math.max(0, Math.floor(killsAdded)))),
+      tx.pure.bool(won),
+      tx.pure.u64(BigInt(Math.max(0, Math.floor(boomboxAdded)))),
+    ],
+  });
+  return tx;
+}
+
+export function buildCreateStakeTx(
+  packageId: string,
+  matchId: string,
+  mist: bigint,
+  referee: string,
+  sender: string,
+): Transaction {
+  const tx = new Transaction();
+  tx.setSender(sender);
+  const [deposit] = tx.splitCoins(tx.gas, [mist]);
+  tx.moveCall({
+    target: `${packageId}::arena::create_stake`,
+    arguments: [tx.pure.string(matchId.trim()), deposit, tx.pure.address(referee.trim())],
+  });
+  return tx;
+}
+
+// ---- High-level Arena Actions
+
+export async function mintPassNFT(pass: LiftPass, callsign: string): Promise<ArenaActionResult> {
+  const cleanName = callsign.trim() || 'Yeti';
+  const pkg = getArenaPackageId();
+  if (!pkg) {
+    persist({ ...currentStats, callsign: cleanName });
+    return {
+      mode: 'preview',
+      ok: true,
+      message: `Preview: LiftPassNFT ("${cleanName}") ready; set VITE_ARENA_PACKAGE_ID to mint on Sui Testnet.`,
+    };
+  }
+  const { ok, digest } = await pass.executeMove((sender) => buildMintPassTx(pkg, cleanName, sender), { gasFree: true });
+  if (!ok) {
+    return { mode: 'onchain', ok: false, message: pass.view().problem ?? 'Mint failed.' };
+  }
+  persist({ ...currentStats, callsign: cleanName });
+  return {
+    mode: 'onchain',
+    ok: true,
+    digest,
+    message: `LiftPassNFT minted on-chain${digest ? ` (${digest.slice(0, 10)}…)` : ''}.`,
+  };
+}
+
+export async function syncMatchStats(pass: LiftPass, passObjectId?: string): Promise<ArenaActionResult> {
+  const targetPass = passObjectId?.trim() || currentStats.passObjectId;
+  const pkg = getArenaPackageId();
+  const killsAdded = currentStats.unsyncedKills;
+  const won = currentStats.unsyncedWins > 0;
+  const boomboxAdded = currentStats.unsyncedBoomboxSecs;
+
+  if (!pkg || !targetPass) {
+    const nextGlacier = hasGlacierSkinUnlock({
+      kills: currentStats.kills,
+      wins: currentStats.wins,
+      lofiHolder: currentStats.lofiHolder,
+      onChainGlacier: currentStats.glacierSkin,
+    });
+    persist({ ...currentStats, glacierSkin: nextGlacier });
+    return {
+      mode: 'preview',
+      ok: true,
+      message: !pkg
+        ? `Preview: ${currentStats.rankTier} (${currentStats.kills} KOs, ${currentStats.wins} wins) ready; set VITE_ARENA_PACKAGE_ID to sync on-chain.`
+        : 'Enter or mint a LiftPassNFT Object ID to sync stats on-chain.',
+    };
+  }
+
+  const { ok, digest } = await pass.executeMove(
+    (sender) => buildRecordMatchTx(pkg, targetPass, killsAdded, won, boomboxAdded, sender),
+    { gasFree: true },
+  );
+  if (!ok) {
+    return { mode: 'onchain', ok: false, message: pass.view().problem ?? 'Stats sync failed.' };
+  }
+  persist({
+    ...currentStats,
+    passObjectId: targetPass,
+    unsyncedKills: 0,
+    unsyncedWins: 0,
+    unsyncedBoomboxSecs: 0,
+  });
+  return {
+    mode: 'onchain',
+    ok: true,
+    digest,
+    message: `Stats synced to LiftPassNFT${digest ? ` (${digest.slice(0, 10)}…)` : ''}.`,
+  };
+}
+
+export async function createMatchStake(
+  pass: LiftPass,
+  matchId: string,
+  amountSui: string,
+  referee: string,
+): Promise<ArenaActionResult> {
+  const cleanMatch = matchId.trim();
+  const cleanRef = referee.trim();
+  if (!cleanMatch) return { mode: 'preview', ok: false, message: 'Enter a Match ID.' };
+  if (!/^0x[0-9a-f]{64}$/i.test(cleanRef) || !isValidSuiAddress(cleanRef)) {
+    return { mode: 'preview', ok: false, message: 'Enter a valid 64-hex Sui referee address.' };
+  }
+  let mist: bigint;
+  try {
+    mist = toMist(amountSui);
+  } catch (e) {
+    return { mode: 'preview', ok: false, message: e instanceof Error ? e.message : 'Invalid stake amount.' };
+  }
+
+  const pkg = getArenaPackageId();
+  if (!pkg) {
+    return {
+      mode: 'preview',
+      ok: true,
+      message: `Preview: ${amountSui} SUI escrow for match "${cleanMatch}" ready; set VITE_ARENA_PACKAGE_ID to lock on Sui Testnet.`,
+    };
+  }
+
+  const { ok, digest } = await pass.executeMove(
+    (sender) => buildCreateStakeTx(pkg, cleanMatch, mist, cleanRef, sender),
+    { reserveMist: mist },
+  );
+  if (!ok) {
+    return { mode: 'onchain', ok: false, message: pass.view().problem ?? 'Stake creation failed.' };
+  }
+  return {
+    mode: 'onchain',
+    ok: true,
+    digest,
+    message: `Locked ${amountSui} SUI in MatchStake escrow${digest ? ` (${digest.slice(0, 10)}…)` : ''}.`,
+  };
+}
+
+/** Checks Sui Mainnet for any positive $LOFI balance on the connected address and unlocks Glacier Weapon Skin. */
+export async function verifyMainnetLofi(address: string): Promise<{ ok: boolean; balance: bigint; message: string }> {
+  try {
+    const mainnet = new SuiGrpcClient({ network: 'mainnet', baseUrl: 'https://fullnode.mainnet.sui.io:443' });
+    const { balance } = await mainnet.getBalance({ owner: address, coinType: LOFI_MAINNET_COIN_TYPE });
+    const amount = BigInt(balance.balance);
+    if (amount > 0n) {
+      setLofiHolderStatus(true);
+      return { ok: true, balance: amount, message: 'Mainnet $LOFI verified: Glacier Weapon Skin unlocked!' };
+    }
+    return { ok: false, balance: 0n, message: 'No mainnet $LOFI found on this address yet. Win 1 match or get 5 knockouts to unlock Glacier Skin.' };
+  } catch {
+    return { ok: false, balance: 0n, message: 'Could not reach Sui Mainnet RPC to verify $LOFI right now.' };
+  }
+}
