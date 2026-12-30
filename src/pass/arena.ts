@@ -445,6 +445,56 @@ export async function createMatchStake(
   };
 }
 
+/** Official Lofi Foundation clean-water wallet on Sui Mainnet (donate.lofifoundation.com). */
+export const WATER_MAINNET_WALLET =
+  '0xb1a99b2135e594ed62506352a79362a146dda11398cacb187cb42533b66ce69c';
+
+export function extractSuiDigest(input: string): string | null {
+  const s = input.trim();
+  if (!s) return null;
+  const fromUrl = s.match(/\/(?:tx|txblock)\/([1-9A-HJ-NP-Za-km-z]{32,64})/);
+  if (fromUrl) return fromUrl[1];
+  if (/^[1-9A-HJ-NP-Za-km-z]{32,64}$/.test(s)) return s;
+  return null;
+}
+
+/** Verifies a Sui Mainnet clean-water transfer to the Lofi Foundation address (read-only, never debits the Passkey). */
+export async function verifyMainnetWaterTx(input: string): Promise<{ ok: boolean; message: string; digest?: string }> {
+  const digest = extractSuiDigest(input);
+  if (!digest) return { ok: false, message: 'Paste a valid Sui Mainnet transaction link or digest.' };
+  try {
+    const mainnet = new SuiGrpcClient({ network: 'mainnet', baseUrl: 'https://fullnode.mainnet.sui.io:443' });
+    const res = await mainnet.getTransaction({ digest, include: { balanceChanges: true, effects: true } });
+    const tx = res.Transaction;
+    if (!tx || !tx.status?.success) {
+      return { ok: false, message: 'That transaction was not found or did not succeed on Sui Mainnet.' };
+    }
+    const target = WATER_MAINNET_WALLET.toLowerCase();
+    const received = (tx.balanceChanges ?? []).some(
+      (c) => c.address?.toLowerCase() === target && BigInt(c.amount || '0') > 0n,
+    );
+    if (!received) {
+      return { ok: false, message: 'No transfer to the Lofi Foundation clean-water address found in that transaction.' };
+    }
+    try {
+      localStorage.setItem('coy_water_supporter_v1', digest);
+    } catch {
+      // Ignore storage errors in private browsing.
+    }
+    return { ok: true, digest, message: 'Verified on Sui Mainnet! Clean Water Supporter Stripe unlocked on your Lift Pass.' };
+  } catch {
+    return { ok: false, message: 'Could not verify that transaction on Sui Mainnet right now.' };
+  }
+}
+
+export function hasWaterSupporter(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && !!localStorage.getItem('coy_water_supporter_v1');
+  } catch {
+    return false;
+  }
+}
+
 /** Checks Sui Mainnet for any positive $LOFI balance on the given address and unlocks Glacier Weapon Skin. */
 export async function verifyMainnetLofi(address: string): Promise<{ ok: boolean; balance: bigint; message: string }> {
   const clean = address.trim();

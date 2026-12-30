@@ -124,8 +124,8 @@ export class Game {
   constructor(container: HTMLElement, private readonly on: GameCallbacks) {
     this.low = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || window.matchMedia('(pointer: coarse)').matches;
 
-    [this.canvas, this.engine] = startEngine(container, this.low);
-    this.scale = this.low ? 1 / Math.min(1.5, window.devicePixelRatio || 1) : 1 / Math.min(1.75, window.devicePixelRatio || 1);
+    [this.canvas, this.engine] = startEngine(container, !this.low);
+    this.scale = this.low ? 1 / Math.min(1.5, window.devicePixelRatio || 1) : 1 / Math.min(2, window.devicePixelRatio || 1);
     this.engine.setHardwareScalingLevel(this.scale);
     this.scene = new Scene(this.engine);
     this.scene.useRightHandedSystem = true;
@@ -546,13 +546,14 @@ export class Game {
     }
   }
 
-  /** Drops resolution in steps when frames run long. Never raises it mid-match, which would cause visible pumping. */
+  /** Drops resolution gently only when frames stay genuinely slow. */
   private adaptQuality(frameMs: number) {
     if (document.hidden || frameMs > 250) return;
-    this.slowFrames = Math.max(0, this.slowFrames + (frameMs > 24 ? 1 : -0.5));
-    if (this.slowFrames < 90 || this.scale >= (this.low ? 1.4 : 1.6)) return;
+    this.slowFrames = Math.max(0, this.slowFrames + (frameMs > 34 ? 1 : -0.5));
+    const maxScale = this.low ? 1.25 : 1;
+    if (this.slowFrames < 120 || this.scale >= maxScale) return;
     this.slowFrames = 0;
-    this.scale *= 1.2;
+    this.scale = Math.min(maxScale, this.scale * 1.15);
     this.engine.setHardwareScalingLevel(this.scale);
   }
 

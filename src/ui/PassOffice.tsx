@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { encode } from 'uqr';
-import { toSui } from '../pass/amount';
 import {
-  createMatchStake,
   getArenaPackageId,
   getArenaStats,
+  hasWaterSupporter,
   hydratePassFromChain,
   mintPassNFT,
   subscribeArenaStats,
   syncMatchStats,
   verifyMainnetLofi,
+  verifyMainnetWaterTx,
+  WATER_MAINNET_WALLET,
 } from '../pass/arena';
 import { getLiftPass, peekLiftPass, type LiftPass, type PassView } from '../pass/LiftPass';
 import { Button } from './parts';
@@ -42,7 +43,7 @@ export function shortAddress(address: string): string {
   return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
 }
 
-type Desk = 'card' | 'fill' | 'send' | 'water' | 'stake' | 'lofi';
+type Desk = 'card' | 'address' | 'water' | 'lofi';
 
 interface DoneNotice {
   text: string;
@@ -140,7 +141,6 @@ function Pass({ pass, name, gate, onDropIn }: { pass: LiftPass; name: string; ga
   }, [v.key?.address, v.network]);
 
   const go = (d: Desk) => { setDone(null); setDesk(d); };
-  const real = v.network === 'mainnet';
   const pkgReady = getArenaPackageId() !== null;
 
   const onMintPass = async () => {
@@ -159,18 +159,16 @@ function Pass({ pass, name, gate, onDropIn }: { pass: LiftPass; name: string; ga
     setDone({ text: res.message, explorerUrl: res.explorerUrl });
   };
 
+  const [waterUnlocked, setWaterUnlocked] = useState(() => hasWaterSupporter());
   const title = gate && !v.key
     ? 'Set up your Sui Lift Pass before dropping in'
-    : real
-      ? 'Lift Pass'
-      : 'Practice Pass · Testnet';
+    : 'Sui Lift Pass · Sponsored Gas';
 
   return (
-    <Card name={name} title={title} water={v.water > 0n} glacier={arena.glacierSkin}>
+    <Card name={name} title={title} water={waterUnlocked || v.water > 0n} glacier={arena.glacierSkin}>
       {!v.key ? <Counter pass={pass} v={v} gate={gate} />
-        : desk === 'fill' ? <Fill address={v.key.address} real={real} />
-        : desk === 'send' || desk === 'water' ? <Pay key={desk} pass={pass} v={v} water={desk === 'water'} onDone={(text) => { setDesk('card'); setDone({ text }); }} />
-        : desk === 'stake' ? <StakeDesk pass={pass} v={v} pkgReady={pkgReady} onDone={(text, explorerUrl) => { setDesk('card'); setDone({ text, explorerUrl }); }} />
+        : desk === 'address' ? <AddressDesk address={v.key.address} network={v.network} />
+        : desk === 'water' ? <WaterDesk onDone={(text) => { setWaterUnlocked(true); setDesk('card'); setDone({ text }); }} />
         : desk === 'lofi' ? <LofiDesk defaultAddress={v.key.address} onDone={(text) => { setDesk('card'); setDone({ text }); }} />
         : (
           <>
@@ -178,14 +176,17 @@ function Pass({ pass, name, gate, onDropIn }: { pass: LiftPass; name: string; ga
               <Button kind="main" className="pass-dropin" onClick={onDropIn}>Drop into Match</Button>
             )}
             <div className="pass-wallet-line">
-              <p className="pass-sum"><b>{v.balance === null ? '…' : toSui(v.balance)}</b> SUI</p>
+              <p className="pass-sum"><b>{arena.rankTier}</b> Pass</p>
               <code className="pass-addr" title={v.key.address}>{shortAddress(v.key.address)}</code>
             </div>
-            <div className="pass-row"><Button onClick={() => go('fill')}>Deposit</Button><Button onClick={() => go('send')}>Transfer</Button><Button className="is-water" onClick={() => go('water')}>Sponsor Clean Water</Button></div>
+            <div className="pass-row">
+              <Button onClick={() => go('address')}>Pass Address</Button>
+              <Button className="is-water" onClick={() => go('water')}>Clean Water Drive</Button>
+            </div>
 
             <div className="pass-arena">
               <div className="pass-arena-head">
-                <span className="pass-rank">Tier: <b>{arena.rankTier}</b></span>
+                <span className="pass-rank">Gas: <b>Sponsored (0 SUI)</b></span>
                 {arena.glacierSkin
                   ? <span className="glacier-badge">Glacier Skin Active</span>
                   : <span className="pass-small">Glacier: 1 win, 5 KOs or $LOFI</span>}
@@ -198,7 +199,7 @@ function Pass({ pass, name, gate, onDropIn }: { pass: LiftPass; name: string; ga
               <p className="pass-nft-status">
                 {arena.passObjectId
                   ? <>Pass NFT Live <code>{shortAddress(arena.passObjectId)}</code></>
-                  : 'No LiftPassNFT minted yet (0 SUI gas)'}
+                  : 'No LiftPassNFT minted yet (free gas)'}
               </p>
               <div className="pass-arena-actions">
                 <Button disabled={busy || v.working !== null} onClick={() => void onMintPass()}>
@@ -207,12 +208,11 @@ function Pass({ pass, name, gate, onDropIn }: { pass: LiftPass; name: string; ga
                 <Button disabled={busy || v.working !== null} onClick={() => void onSyncStats()}>
                   {pkgReady ? 'Sync Stats' : 'Sync (Preview)'}
                 </Button>
-                <Button disabled={busy || v.working !== null} onClick={() => go('stake')}>Match Stake</Button>
                 <Button disabled={busy || v.working !== null} onClick={() => go('lofi')}>Verify $LOFI</Button>
               </div>
             </div>
 
-            {v.water > 0n && <p className="pass-water">Supporter Stripe unlocked - {toSui(v.water)} SUI contributed to clean water.</p>}
+            {(waterUnlocked || v.water > 0n) && <p className="pass-water">Clean Water Supporter Stripe unlocked on your Lift Pass.</p>}
             <button type="button" className="pass-text" onClick={() => { pass.handIn(); setDone(null); }}>Disconnect Pass</button>
           </>
         )}
@@ -257,68 +257,65 @@ function Counter({ pass, v, gate }: { pass: LiftPass; v: PassView; gate?: boolea
   );
 }
 
-function Fill({ address, real }: { address: string; real: boolean }) {
+function AddressDesk({ address, network }: { address: string; network: 'testnet' | 'mainnet' }) {
   const [copied, setCopied] = useState(false);
   const { size, data } = encode(address, { border: 0 });
   const path = data.flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : ''))).join('');
   return (
     <div className="pass-fill">
-      <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label="Sui deposit QR code" shapeRendering="crispEdges"><path d={path} fill="currentColor" /></svg>
-      <div><p>Deposit SUI on Sui {real ? 'Mainnet' : 'Testnet'}.</p><code>{address}</code><Button onClick={() => void navigator.clipboard.writeText(address).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy Address'}</Button></div>
+      <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label="Sui Lift Pass QR code" shapeRendering="crispEdges"><path d={path} fill="currentColor" /></svg>
+      <div>
+        <p>Your Sui {network === 'mainnet' ? 'Mainnet' : 'Testnet'} Lift Pass address. Gas for minting and stat sync is sponsored (no SUI needed).</p>
+        <code>{address}</code>
+        <div className="pass-row">
+          <Button onClick={() => void navigator.clipboard.writeText(address).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy Address'}</Button>
+          <a className="pass-explorer" href={`https://suiscan.xyz/${network}/account/${address}`} target="_blank" rel="noopener noreferrer">SuiScan ↗</a>
+        </div>
+      </div>
     </div>
   );
 }
 
-function Pay({ pass, v, water, onDone }: { pass: LiftPass; v: PassView; water: boolean; onDone: (text: string) => void }) {
-  const [amount, setAmount] = useState(''), [to, setTo] = useState('');
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (await (water ? pass.giveWater(amount) : pass.send(amount, to))) onDone(water ? `Supporter Stripe unlocked - ${amount} SUI routed to clean water.` : `Transferred ${amount} SUI.`);
-  };
-  return (
-    <form className="pass-pay" onSubmit={(e) => void submit(e)}>
-      {!water && <label>Recipient Address<input value={to} onChange={(e) => setTo(e.target.value)} placeholder="0x…" autoComplete="off" spellCheck={false} /></label>}
-      <label>Amount (SUI)<input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder={v.balance === null ? '' : `Available: ${toSui(v.balance)}`} autoComplete="off" /></label>
-      <p className="pass-small">{water ? 'Routes directly to the official Lofi clean-water initiative treasury. Sui transfers are final and cannot be reversed.' : 'Sui transfers are final and cannot be reversed.'}</p>
-      <Button kind="main" type="submit" disabled={v.working !== null}>{v.working ?? (water ? 'Sponsor Clean Water' : 'Confirm Transfer')}</Button>
-    </form>
-  );
-}
-
-function StakeDesk({
-  pass,
-  v,
-  pkgReady,
-  onDone,
-}: {
-  pass: LiftPass;
-  v: PassView;
-  pkgReady: boolean;
-  onDone: (text: string, explorerUrl?: string) => void;
-}) {
-  const [matchId, setMatchId] = useState('');
-  const [amount, setAmount] = useState('0.5');
-  const [referee, setReferee] = useState(v.key?.address ?? '');
+function WaterDesk({ onDone }: { onDone: (text: string) => void }) {
+  const [copied, setCopied] = useState(false);
+  const [txInput, setTxInput] = useState('');
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    setChecking(true);
     setError(null);
-    const res = await createMatchStake(pass, matchId, amount, referee);
-    if (res.ok) onDone(res.message, res.explorerUrl);
+    const res = await verifyMainnetWaterTx(txInput);
+    setChecking(false);
+    if (res.ok) onDone(res.message);
     else setError(res.message);
   };
+
   return (
     <form className="pass-pay" onSubmit={(e) => void submit(e)}>
-      <label>Match ID<input value={matchId} onChange={(e) => setMatchId(e.target.value)} placeholder="alpine-01" autoComplete="off" spellCheck={false} /></label>
-      <label>Stake (Testnet SUI)<input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0.5" autoComplete="off" /></label>
-      <label>Referee Address<input value={referee} onChange={(e) => setReferee(e.target.value)} placeholder="0x…" autoComplete="off" spellCheck={false} /></label>
       <p className="pass-small">
-        {pkgReady
-          ? 'Locks SUI into a shared MatchStake escrow until an opponent matches and the match referee settles the pot.'
-          : 'Preview mode - set VITE_ARENA_PACKAGE_ID to lock Testnet SUI on-chain.'}
+        Send SUI, USDC or LOFI on Sui Mainnet from your own external wallet to the official Lofi Foundation drive (donate.lofifoundation.com):
       </p>
+      <code className="pass-addr">{WATER_MAINNET_WALLET}</code>
+      <Button onClick={() => void navigator.clipboard.writeText(WATER_MAINNET_WALLET).then(() => setCopied(true))}>
+        {copied ? 'Copied Address' : 'Copy Mainnet Drive Address'}
+      </Button>
+      <label>
+        Paste Mainnet Tx Link or Digest
+        <input
+          value={txInput}
+          onChange={(e) => setTxInput(e.target.value)}
+          placeholder="suiscan.xyz/mainnet/tx/…"
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </label>
+      <p className="pass-small">Read-only verification against Sui Mainnet. Never debits your Testnet Lift Pass.</p>
       {error && <p className="pass-problem" role="alert">{error}</p>}
-      <Button kind="main" type="submit" disabled={v.working !== null}>{v.working ?? (pkgReady ? 'Create Match Stake' : 'Preview Match Stake')}</Button>
+      <Button kind="main" type="submit" disabled={checking}>
+        {checking ? 'Verifying on Mainnet…' : 'Verify & Unlock Supporter Stripe'}
+      </Button>
     </form>
   );
 }
