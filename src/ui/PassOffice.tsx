@@ -197,15 +197,29 @@ function Pass({ pass, name, gate, onDropIn }: { pass: LiftPass; name: string; ga
                 <div><dt>Boombox</dt><dd>{arena.boomboxSecs}s</dd></div>
               </dl>
               <p className="pass-nft-status">
-                {arena.passObjectId
-                  ? <>Pass NFT Live <code>{shortAddress(arena.passObjectId)}</code></>
-                  : 'No LiftPassNFT minted yet (free gas)'}
+                {arena.passObjectId ? (
+                  <>
+                    <span>Pass NFT Linked <code>{shortAddress(arena.passObjectId)}</code></span>
+                    <a
+                      className="pass-explorer"
+                      href={`https://suiscan.xyz/${v.network}/object/${arena.passObjectId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      SuiScan ↗
+                    </a>
+                  </>
+                ) : (
+                  'No LiftPassNFT minted yet (free gas)'
+                )}
               </p>
               <div className="pass-arena-actions">
-                <Button disabled={busy || v.working !== null} onClick={() => void onMintPass()}>
-                  {pkgReady ? (arena.passObjectId ? 'Mint New Pass NFT' : 'Mint Lift Pass NFT') : 'Mint Pass (Preview)'}
-                </Button>
-                <Button disabled={busy || v.working !== null} onClick={() => void onSyncStats()}>
+                {!arena.passObjectId && (
+                  <Button kind="main" className="btn-full" disabled={busy || v.working !== null} onClick={() => void onMintPass()}>
+                    {pkgReady ? 'Mint Lift Pass NFT' : 'Mint Pass (Preview)'}
+                  </Button>
+                )}
+                <Button disabled={busy || v.working !== null || !arena.passObjectId} onClick={() => void onSyncStats()}>
                   {pkgReady ? 'Sync Stats' : 'Sync (Preview)'}
                 </Button>
                 <Button disabled={busy || v.working !== null} onClick={() => go('lofi')}>Verify $LOFI</Button>
@@ -267,7 +281,7 @@ function AddressDesk({ address, network }: { address: string; network: 'testnet'
       <div>
         <p>Your Sui {network === 'mainnet' ? 'Mainnet' : 'Testnet'} Lift Pass address. Gas for minting and stat sync is sponsored (no SUI needed).</p>
         <code>{address}</code>
-        <div className="pass-row">
+        <div className="pass-fill-actions">
           <Button onClick={() => void navigator.clipboard.writeText(address).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy Address'}</Button>
           <a className="pass-explorer" href={`https://suiscan.xyz/${network}/account/${address}`} target="_blank" rel="noopener noreferrer">SuiScan ↗</a>
         </div>
@@ -314,7 +328,7 @@ function WaterDesk({ onDone }: { onDone: (text: string) => void }) {
       <p className="pass-small">Read-only verification against Sui Mainnet. Never debits your Testnet Lift Pass.</p>
       {error && <p className="pass-problem" role="alert">{error}</p>}
       <Button kind="main" type="submit" disabled={checking}>
-        {checking ? 'Verifying on Mainnet…' : 'Verify & Unlock Supporter Stripe'}
+        {checking ? 'Verifying on Mainnet…' : 'Verify Mainnet Tx'}
       </Button>
     </form>
   );

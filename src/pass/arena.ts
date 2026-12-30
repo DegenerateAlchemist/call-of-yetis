@@ -331,6 +331,17 @@ export async function mintPassNFT(pass: LiftPass, callsign: string): Promise<Are
       message: `Preview: LiftPassNFT ("${cleanName}") ready; set VITE_ARENA_PACKAGE_ID to mint on Sui Testnet.`,
     };
   }
+  const owner = pass.view().key?.address;
+  if (owner) {
+    const existing = await hydratePassFromChain(owner, pass.view().network);
+    if (existing.passObjectId) {
+      return {
+        mode: 'onchain',
+        ok: true,
+        message: 'This wallet already has a linked LiftPassNFT.',
+      };
+    }
+  }
   const { ok, digest } = await pass.executeMove((sender) => buildMintPassTx(pkg, cleanName, sender), { gasFree: true });
   if (!ok) {
     return { mode: 'onchain', ok: false, message: pass.view().problem ?? 'Mint failed.' };
