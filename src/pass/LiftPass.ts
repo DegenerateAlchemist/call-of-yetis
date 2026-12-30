@@ -4,6 +4,7 @@ import { fromBase64, isValidSuiAddress } from '@mysten/sui/utils';
 import type { PassSettings } from '../../server/pass';
 import { DeviceKey, type PassKey } from './keys';
 import { toMist, toSui } from './amount';
+import { hydratePassFromChain } from './arena';
 import { BoothOfflineError, coSignAtBooth, fetchBoothPayer } from './booth';
 
 /** Official Lofi clean-water initiative treasury address (mainnet). */
@@ -43,6 +44,7 @@ export class LiftPass {
     }
     pass.set({});
     void pass.refresh();
+    if (pass.key) void hydratePassFromChain(pass.key.address, pass.state.network);
     return pass;
   }
 
@@ -89,7 +91,10 @@ export class LiftPass {
       this.key = key;
       remember(LAST, key.kind);
     });
-    if (ok) void this.refresh();
+    if (ok) {
+      void this.refresh();
+      if (this.key) void hydratePassFromChain(this.key.address, this.state.network);
+    }
     return ok;
   }
 
@@ -192,6 +197,27 @@ export class LiftPass {
     void this.refresh();
     return digest;
   }
+}
+
+let sharedPassPromise: Promise<LiftPass> | null = null;
+let sharedPassInstance: LiftPass | null = null;
+
+/** Returns the shared LiftPass singleton, initializing it once on first request. */
+export function getLiftPass(): Promise<LiftPass> {
+  return (sharedPassPromise ??= LiftPass.issue()
+    .then((pass) => {
+      sharedPassInstance = pass;
+      return pass;
+    })
+    .catch((e: unknown) => {
+      sharedPassPromise = null;
+      throw e;
+    }));
+}
+
+/** Synchronously returns the initialized LiftPass singleton, or null if not yet ready. */
+export function peekLiftPass(): LiftPass | null {
+  return sharedPassInstance;
 }
 
 function sentence(e: unknown) {

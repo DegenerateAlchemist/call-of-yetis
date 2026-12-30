@@ -31,6 +31,11 @@ export interface ArenaActionResult {
   ok: boolean;
   message: string;
   digest?: string | null;
+  explorerUrl?: string;
+}
+
+export function txExplorerUrl(digest: string, network: 'testnet' | 'mainnet' = 'testnet'): string {
+  return `https://suiscan.xyz/${network}/tx/${digest}`;
 }
 
 /** Computes tactical Alpine Resort rank tier (matches Move `call_of_yetis::arena::compute_rank_tier`). */
@@ -204,6 +209,64 @@ export function setPassObjectId(passObjectId: string | null): ArenaStats {
   return next;
 }
 
+function parseUint(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+}
+
+/** Discovers the player's owned LiftPassNFT on-chain and merges stats while preserving higher local unsynced counts. */
+export async function hydratePassFromChain(
+  address: string,
+  network: 'testnet' | 'mainnet' = 'testnet',
+): Promise<ArenaStats> {
+  const pkg = getArenaPackageId();
+  if (!pkg || !address || !isValidSuiAddress(address)) return currentStats;
+  try {
+    const client = new SuiGrpcClient({ network, baseUrl: `https://fullnode.${network}.sui.io:443` });
+    const { objects } = await client.listOwnedObjects({
+      owner: address,
+      type: `${pkg}::arena::LiftPassNFT`,
+      include: { json: true },
+      limit: 1,
+    });
+    const first = objects[0];
+    if (!first) return currentStats;
+
+    const fields = (first.json ?? {}) as Record<string, unknown>;
+    const chainKills = parseUint(fields.kills);
+    const chainWins = parseUint(fields.wins);
+    const chainBoombox = parseUint(fields.boombox_secs ?? fields.boomboxSecs);
+    const chainGlacier = Boolean(fields.glacier_skin ?? fields.glacierSkin);
+    const chainCallsign =
+      typeof fields.callsign === 'string' && fields.callsign.trim()
+        ? fields.callsign.trim()
+        : currentStats.callsign;
+
+    const kills = Math.max(currentStats.kills, chainKills + currentStats.unsyncedKills);
+    const wins = Math.max(currentStats.wins, chainWins + currentStats.unsyncedWins);
+    const boomboxSecs = Math.max(currentStats.boomboxSecs, chainBoombox + currentStats.unsyncedBoomboxSecs);
+    const next: ArenaStats = {
+      ...currentStats,
+      callsign: chainCallsign,
+      kills,
+      wins,
+      boomboxSecs,
+      rankTier: computeRankTier(kills, wins),
+      glacierSkin: hasGlacierSkinUnlock({
+        kills,
+        wins,
+        lofiHolder: currentStats.lofiHolder,
+        onChainGlacier: currentStats.glacierSkin || chainGlacier,
+      }),
+      passObjectId: first.objectId,
+    };
+    persist(next);
+    return next;
+  } catch {
+    return currentStats;
+  }
+}
+
 // ---- Move Transaction Builders
 
 export function buildMintPassTx(packageId: string, callsign: string, sender: string): Transaction {
@@ -273,17 +336,27 @@ export async function mintPassNFT(pass: LiftPass, callsign: string): Promise<Are
     return { mode: 'onchain', ok: false, message: pass.view().problem ?? 'Mint failed.' };
   }
   persist({ ...currentStats, callsign: cleanName });
+  const view = pass.view();
+  if (view.key?.address) {
+    await hydratePassFromChain(view.key.address, view.network);
+  }
   return {
     mode: 'onchain',
     ok: true,
     digest,
+    explorerUrl: digest ? txExplorerUrl(digest, view.network) : undefined,
     message: `LiftPassNFT minted on-chain${digest ? ` (${digest.slice(0, 10)}…)` : ''}.`,
   };
 }
 
 export async function syncMatchStats(pass: LiftPass, passObjectId?: string): Promise<ArenaActionResult> {
-  const targetPass = passObjectId?.trim() || currentStats.passObjectId;
   const pkg = getArenaPackageId();
+  const view = pass.view();
+  let targetPass = passObjectId?.trim() || currentStats.passObjectId;
+  if (pkg && !targetPass && view.key?.address) {
+    const hydrated = await hydratePassFromChain(view.key.address, view.network);
+    targetPass = hydrated.passObjectId;
+  }
   const killsAdded = currentStats.unsyncedKills;
   const won = currentStats.unsyncedWins > 0;
   const boomboxAdded = currentStats.unsyncedBoomboxSecs;
@@ -301,7 +374,7 @@ export async function syncMatchStats(pass: LiftPass, passObjectId?: string): Pro
       ok: true,
       message: !pkg
         ? `Preview: ${currentStats.rankTier} (${currentStats.kills} KOs, ${currentStats.wins} wins) ready; set VITE_ARENA_PACKAGE_ID to sync on-chain.`
-        : 'Enter or mint a LiftPassNFT Object ID to sync stats on-chain.',
+        : 'Mint a free LiftPassNFT first to sync stats on-chain.',
     };
   }
 
@@ -323,6 +396,7 @@ export async function syncMatchStats(pass: LiftPass, passObjectId?: string): Pro
     mode: 'onchain',
     ok: true,
     digest,
+    explorerUrl: digest ? txExplorerUrl(digest, view.network) : undefined,
     message: `Stats synced to LiftPassNFT${digest ? ` (${digest.slice(0, 10)}…)` : ''}.`,
   };
 }
@@ -366,15 +440,20 @@ export async function createMatchStake(
     mode: 'onchain',
     ok: true,
     digest,
+    explorerUrl: digest ? txExplorerUrl(digest, pass.view().network) : undefined,
     message: `Locked ${amountSui} SUI in MatchStake escrow${digest ? ` (${digest.slice(0, 10)}…)` : ''}.`,
   };
 }
 
-/** Checks Sui Mainnet for any positive $LOFI balance on the connected address and unlocks Glacier Weapon Skin. */
+/** Checks Sui Mainnet for any positive $LOFI balance on the given address and unlocks Glacier Weapon Skin. */
 export async function verifyMainnetLofi(address: string): Promise<{ ok: boolean; balance: bigint; message: string }> {
+  const clean = address.trim();
+  if (!clean || !isValidSuiAddress(clean)) {
+    return { ok: false, balance: 0n, message: 'Enter a valid Sui Mainnet address.' };
+  }
   try {
     const mainnet = new SuiGrpcClient({ network: 'mainnet', baseUrl: 'https://fullnode.mainnet.sui.io:443' });
-    const { balance } = await mainnet.getBalance({ owner: address, coinType: LOFI_MAINNET_COIN_TYPE });
+    const { balance } = await mainnet.getBalance({ owner: clean, coinType: LOFI_MAINNET_COIN_TYPE });
     const amount = BigInt(balance.balance);
     if (amount > 0n) {
       setLofiHolderStatus(true);

@@ -6,44 +6,110 @@ import {
   createMatchStake,
   getArenaPackageId,
   getArenaStats,
+  hydratePassFromChain,
   mintPassNFT,
-  setPassObjectId,
   subscribeArenaStats,
   syncMatchStats,
   verifyMainnetLofi,
 } from '../pass/arena';
-import type { LiftPass, PassView } from '../pass/LiftPass';
+import { getLiftPass, peekLiftPass, type LiftPass, type PassView } from '../pass/LiftPass';
 import { Button } from './parts';
 
-/** Lazily initializes and memoizes the LiftPass singleton on first modal open. */
-let office: Promise<LiftPass> | null = null;
-const issue = () => (office ??= import('../pass/LiftPass').then((m) => m.LiftPass.issue()).catch((e: unknown) => { office = null; throw e; }));
+const EMPTY_WATCH = () => () => {};
+const EMPTY_VIEW = () => null;
 
-type Desk = 'card' | 'fill' | 'send' | 'water' | 'stake';
+/** Shared React hook for live Lift Pass state across Lobby, PassOffice and Results. */
+export function useLiftPass(): { pass: LiftPass | null; view: PassView | null; error: string | null } {
+  const [pass, setPass] = useState<LiftPass | null>(peekLiftPass);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (pass) return;
+    let active = true;
+    getLiftPass().then(
+      (p) => { if (active) setPass(p); },
+      (e: unknown) => { if (active) setError(e instanceof Error ? e.message : 'Pass terminal offline.'); },
+    );
+    return () => { active = false; };
+  }, [pass]);
+  const view = useSyncExternalStore(
+    pass ? pass.watch : EMPTY_WATCH,
+    pass ? pass.view : EMPTY_VIEW,
+  );
+  return { pass, view, error };
+}
 
-/** Lobby badge trigger that mounts the Lift Pass modal via a portal. */
-export function PassClip({ name }: { name: string }) {
+export function shortAddress(address: string): string {
+  return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
+}
+
+type Desk = 'card' | 'fill' | 'send' | 'water' | 'stake' | 'lofi';
+
+interface DoneNotice {
+  text: string;
+  explorerUrl?: string;
+}
+
+/** Lobby badge trigger that opens the Lift Pass modal. */
+export function PassClip({ name, onOpen }: { name: string; onOpen?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" className="pass-clip" onClick={() => setOpen(true)} aria-label="Open Lift Pass wallet"><i />Pass</button>
-      {open && createPortal(<PassOffice name={name} onClose={() => setOpen(false)} />, document.body)}
+      <button
+        type="button"
+        className="pass-clip"
+        onClick={() => (onOpen ? onOpen() : setOpen(true))}
+        aria-label="Open Lift Pass wallet"
+      >
+        <i />Pass
+      </button>
+      {!onOpen && open && createPortal(<PassOffice name={name} onClose={() => setOpen(false)} />, document.body)}
     </>
   );
 }
 
-function PassOffice({ name, onClose }: { name: string; onClose: () => void }) {
-  const [pass, setPass] = useState<LiftPass | null>(null);
-  const [closed, setClosed] = useState<string | null>(null);
+export function PassOffice({
+  name,
+  gate = false,
+  onDropIn,
+  onClose,
+}: {
+  name: string;
+  gate?: boolean;
+  onDropIn?: () => void;
+  onClose: () => void;
+}) {
+  const { pass, view, error } = useLiftPass();
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     box.current?.showModal();
-    issue().then(setPass, (e: unknown) => setClosed(e instanceof Error ? e.message : 'Pass terminal offline.'));
   }, []);
+
+  const dropIn = () => {
+    box.current?.close();
+    onDropIn?.();
+  };
+
   return (
-    <dialog ref={box} className="pass-office" onClose={onClose} onClick={(e) => e.target === e.currentTarget && box.current?.close()} aria-label="Lift Pass">
-      {pass ? <Pass pass={pass} name={name} /> : <Card name={name} title="Lift Pass"><p>{closed ?? 'Loading Lift Pass…'}</p></Card>}
-      <Button className="pass-close" onClick={() => box.current?.close()}>Return to Lobby</Button>
+    <dialog
+      ref={box}
+      className="pass-office"
+      onClose={onClose}
+      onClick={(e) => e.target === e.currentTarget && box.current?.close()}
+      aria-label="Lift Pass"
+    >
+      {pass ? (
+        <Pass pass={pass} name={name} gate={gate} onDropIn={onDropIn ? dropIn : undefined} />
+      ) : (
+        <Card name={name} title={gate ? 'Set up your Sui Lift Pass before dropping in' : 'Lift Pass'}>
+          <p>{error ?? 'Loading Lift Pass…'}</p>
+        </Card>
+      )}
+      <div className="pass-footer-actions">
+        <Button className="pass-close" onClick={() => box.current?.close()}>Return to Lobby</Button>
+        {gate && !view?.key && onDropIn && (
+          <button type="button" className="pass-skip" onClick={dropIn}>Continue without Pass</button>
+        )}
+      </div>
     </dialog>
   );
 }
@@ -57,16 +123,22 @@ function Card({ name, title, water, glacier, children }: { name: string; title: 
   );
 }
 
-function Pass({ pass, name }: { pass: LiftPass; name: string }) {
+function Pass({ pass, name, gate, onDropIn }: { pass: LiftPass; name: string; gate?: boolean; onDropIn?: () => void }) {
   const v = useSyncExternalStore(pass.watch, pass.view);
   const arena = useSyncExternalStore(subscribeArenaStats, getArenaStats);
   const [desk, setDesk] = useState<Desk>('card');
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<DoneNotice | null>(null);
   const [busy, setBusy] = useState(false);
+
   useEffect(() => {
     const t = window.setInterval(() => { if (!document.hidden) void pass.refresh(); }, 15_000);
     return () => window.clearInterval(t);
   }, [pass]);
+
+  useEffect(() => {
+    if (v.key?.address) void hydratePassFromChain(v.key.address, v.network);
+  }, [v.key?.address, v.network]);
+
   const go = (d: Desk) => { setDone(null); setDesk(d); };
   const real = v.network === 'mainnet';
   const pkgReady = getArenaPackageId() !== null;
@@ -76,7 +148,7 @@ function Pass({ pass, name }: { pass: LiftPass; name: string }) {
     setDone(null);
     const res = await mintPassNFT(pass, name || 'Yeti');
     setBusy(false);
-    setDone(res.message);
+    setDone({ text: res.message, explorerUrl: res.explorerUrl });
   };
 
   const onSyncStats = async () => {
@@ -84,27 +156,31 @@ function Pass({ pass, name }: { pass: LiftPass; name: string }) {
     setDone(null);
     const res = await syncMatchStats(pass);
     setBusy(false);
-    setDone(res.message);
+    setDone({ text: res.message, explorerUrl: res.explorerUrl });
   };
 
-  const onVerifyLofi = async () => {
-    if (!v.key) return;
-    setBusy(true);
-    setDone(null);
-    const res = await verifyMainnetLofi(v.key.address);
-    setBusy(false);
-    setDone(res.message);
-  };
+  const title = gate && !v.key
+    ? 'Set up your Sui Lift Pass before dropping in'
+    : real
+      ? 'Lift Pass'
+      : 'Practice Pass · Testnet';
 
   return (
-    <Card name={name} title={real ? 'Lift Pass' : 'Practice Pass · Testnet'} water={v.water > 0n} glacier={arena.glacierSkin}>
-      {!v.key ? <Counter pass={pass} v={v} />
+    <Card name={name} title={title} water={v.water > 0n} glacier={arena.glacierSkin}>
+      {!v.key ? <Counter pass={pass} v={v} gate={gate} />
         : desk === 'fill' ? <Fill address={v.key.address} real={real} />
-        : desk === 'send' || desk === 'water' ? <Pay key={desk} pass={pass} v={v} water={desk === 'water'} onDone={(t) => { setDesk('card'); setDone(t); }} />
-        : desk === 'stake' ? <StakeDesk pass={pass} v={v} pkgReady={pkgReady} onDone={(t) => { setDesk('card'); setDone(t); }} />
+        : desk === 'send' || desk === 'water' ? <Pay key={desk} pass={pass} v={v} water={desk === 'water'} onDone={(text) => { setDesk('card'); setDone({ text }); }} />
+        : desk === 'stake' ? <StakeDesk pass={pass} v={v} pkgReady={pkgReady} onDone={(text, explorerUrl) => { setDesk('card'); setDone({ text, explorerUrl }); }} />
+        : desk === 'lofi' ? <LofiDesk defaultAddress={v.key.address} onDone={(text) => { setDesk('card'); setDone({ text }); }} />
         : (
           <>
-            <p className="pass-sum"><b>{v.balance === null ? '…' : toSui(v.balance)}</b> SUI</p>
+            {gate && onDropIn && (
+              <Button kind="main" className="pass-dropin" onClick={onDropIn}>Drop into Match</Button>
+            )}
+            <div className="pass-wallet-line">
+              <p className="pass-sum"><b>{v.balance === null ? '…' : toSui(v.balance)}</b> SUI</p>
+              <code className="pass-addr" title={v.key.address}>{shortAddress(v.key.address)}</code>
+            </div>
             <div className="pass-row"><Button onClick={() => go('fill')}>Deposit</Button><Button onClick={() => go('send')}>Transfer</Button><Button className="is-water" onClick={() => go('water')}>Sponsor Clean Water</Button></div>
 
             <div className="pass-arena">
@@ -112,34 +188,27 @@ function Pass({ pass, name }: { pass: LiftPass; name: string }) {
                 <span className="pass-rank">Tier: <b>{arena.rankTier}</b></span>
                 {arena.glacierSkin
                   ? <span className="glacier-badge">Glacier Skin Active</span>
-                  : <span className="pass-small">Glacier: 1 win, 5 KOs, or $LOFI</span>}
+                  : <span className="pass-small">Glacier: 1 win, 5 KOs or $LOFI</span>}
               </div>
               <dl className="pass-stats">
                 <div><dt>Knockouts</dt><dd>{arena.kills}</dd></div>
                 <div><dt>Wins</dt><dd>{arena.wins}</dd></div>
                 <div><dt>Boombox</dt><dd>{arena.boomboxSecs}s</dd></div>
               </dl>
-              {pkgReady && (
-                <label className="pass-id-input">
-                  LiftPassNFT Object ID (optional for sync)
-                  <input
-                    value={arena.passObjectId ?? ''}
-                    onChange={(e) => setPassObjectId(e.target.value.trim() || null)}
-                    placeholder="0x…"
-                    spellCheck={false}
-                    autoComplete="off"
-                  />
-                </label>
-              )}
+              <p className="pass-nft-status">
+                {arena.passObjectId
+                  ? <>Pass NFT Live <code>{shortAddress(arena.passObjectId)}</code></>
+                  : 'No LiftPassNFT minted yet (0 SUI gas)'}
+              </p>
               <div className="pass-arena-actions">
                 <Button disabled={busy || v.working !== null} onClick={() => void onMintPass()}>
-                  {pkgReady ? 'Mint Lift Pass NFT' : 'Mint Pass (Preview)'}
+                  {pkgReady ? (arena.passObjectId ? 'Mint New Pass NFT' : 'Mint Lift Pass NFT') : 'Mint Pass (Preview)'}
                 </Button>
                 <Button disabled={busy || v.working !== null} onClick={() => void onSyncStats()}>
                   {pkgReady ? 'Sync Stats' : 'Sync (Preview)'}
                 </Button>
                 <Button disabled={busy || v.working !== null} onClick={() => go('stake')}>Match Stake</Button>
-                <Button disabled={busy || v.working !== null} onClick={() => void onVerifyLofi()}>Verify $LOFI</Button>
+                <Button disabled={busy || v.working !== null} onClick={() => go('lofi')}>Verify $LOFI</Button>
               </div>
             </div>
 
@@ -148,19 +217,35 @@ function Pass({ pass, name }: { pass: LiftPass; name: string }) {
           </>
         )}
       {v.key && desk !== 'card' && <button type="button" className="pass-text" onClick={() => go('card')}>Back to Pass</button>}
-      {done && <p className="pass-done" role="status">{done}</p>}
+      {done && (
+        <p className="pass-done" role="status">
+          {done.text}
+          {done.explorerUrl && (
+            <>
+              {' '}
+              <a className="pass-explorer" href={done.explorerUrl} target="_blank" rel="noopener noreferrer">
+                SuiScan ↗
+              </a>
+            </>
+          )}
+        </p>
+      )}
       {v.problem && <p className="pass-problem" role="alert">{v.problem}</p>}
     </Card>
   );
 }
 
 /** Unauthenticated state: passkey creation and recovery entrypoints. */
-function Counter({ pass, v }: { pass: LiftPass; v: PassView }) {
+function Counter({ pass, v, gate }: { pass: LiftPass; v: PassView; gate?: boolean }) {
   const off = v.working !== null;
   const arena = useSyncExternalStore(subscribeArenaStats, getArenaStats);
   return (
     <>
-      <p>Optional Sui Lift Pass for evolving arena NFTs, match stakes, and clean-water sponsorship. Play free without one.</p>
+      <p>
+        {gate
+          ? 'Create or unlock your hardware-backed Sui Passkey to mint your free LiftPassNFT, track on-chain rank and sync match stats with 0 SUI gas.'
+          : 'Sui Lift Pass for evolving arena NFTs, match stakes and clean-water sponsorship. Mint and sync with 0 SUI gas.'}
+      </p>
       {arena.glacierSkin && <p className="glacier-badge">Glacier Skin Active</p>}
       <div className="pass-doors">
         {v.passkeys && <Button kind="main" disabled={off} onClick={() => void pass.create()}>{v.returning ? 'Unlock Passkey' : 'Create Passkey'}</Button>}
@@ -200,7 +285,17 @@ function Pay({ pass, v, water, onDone }: { pass: LiftPass; v: PassView; water: b
   );
 }
 
-function StakeDesk({ pass, v, pkgReady, onDone }: { pass: LiftPass; v: PassView; pkgReady: boolean; onDone: (text: string) => void }) {
+function StakeDesk({
+  pass,
+  v,
+  pkgReady,
+  onDone,
+}: {
+  pass: LiftPass;
+  v: PassView;
+  pkgReady: boolean;
+  onDone: (text: string, explorerUrl?: string) => void;
+}) {
   const [matchId, setMatchId] = useState('');
   const [amount, setAmount] = useState('0.5');
   const [referee, setReferee] = useState(v.key?.address ?? '');
@@ -209,7 +304,7 @@ function StakeDesk({ pass, v, pkgReady, onDone }: { pass: LiftPass; v: PassView;
     e.preventDefault();
     setError(null);
     const res = await createMatchStake(pass, matchId, amount, referee);
-    if (res.ok) onDone(res.message);
+    if (res.ok) onDone(res.message, res.explorerUrl);
     else setError(res.message);
   };
   return (
@@ -224,6 +319,45 @@ function StakeDesk({ pass, v, pkgReady, onDone }: { pass: LiftPass; v: PassView;
       </p>
       {error && <p className="pass-problem" role="alert">{error}</p>}
       <Button kind="main" type="submit" disabled={v.working !== null}>{v.working ?? (pkgReady ? 'Create Match Stake' : 'Preview Match Stake')}</Button>
+    </form>
+  );
+}
+
+function LofiDesk({ defaultAddress, onDone }: { defaultAddress: string; onDone: (text: string) => void }) {
+  const [address, setAddress] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setChecking(true);
+    setError(null);
+    const target = address.trim() || defaultAddress;
+    const res = await verifyMainnetLofi(target);
+    setChecking(false);
+    if (res.ok) onDone(res.message);
+    else setError(res.message);
+  };
+
+  return (
+    <form className="pass-pay pass-lofi" onSubmit={(e) => void submit(e)}>
+      <label>
+        Sui Mainnet Address holding $LOFI
+        <input
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+          placeholder="0x… (leave blank for Lift Pass address)"
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </label>
+      <p className="pass-small">
+        Read-only Sui Mainnet check to unlock the Glacier Weapon Skin. No wallet connection or signature required.
+      </p>
+      {error && <p className="pass-problem" role="alert">{error}</p>}
+      <Button kind="main" type="submit" disabled={checking}>
+        {checking ? 'Checking Sui Mainnet…' : 'Verify $LOFI on Mainnet'}
+      </Button>
     </form>
   );
 }

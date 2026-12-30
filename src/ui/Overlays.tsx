@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { getArenaStats, mintPassNFT, subscribeArenaStats, syncMatchStats } from '../pass/arena';
 import { LOOKS } from '../shared/looks';
 import type { PlayerState, TeamScore } from '../shared/types';
 import { Bib, Button, clock, ordinal } from './parts';
+import { useLiftPass } from './PassOffice';
 
 /** Two tables, yours on top, with the team totals as headings. */
 export function TeamTables({ players, localId, teams }: { players: PlayerState[]; localId: string | null; teams: TeamScore }) {
@@ -48,9 +50,50 @@ export function Scoreboard({ players, localId, seconds, teams }: { players: Play
 }
 
 export function Results({ board, teams, localId, nextIn, receiptBlobId, receiptUrl, onAgain, onLeave }: { board: PlayerState[]; teams: TeamScore | null; localId: string | null; nextIn: number | null; receiptBlobId?: string | null; receiptUrl?: string | null; onAgain: () => void; onLeave: () => void }) {
+  const { pass, view: passView } = useLiftPass();
+  const arena = useSyncExternalStore(subscribeArenaStats, getArenaStats);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string; explorerUrl?: string } | null>(null);
+
   const place = board.findIndex((p) => p.id === localId) + 1;
   const me = board[place - 1];
   const team = me?.team ?? null, won = teams && team !== null ? teams.score[team] > teams.score[1 - team] : place === 1;
+
+  const hasUnsynced = arena.unsyncedKills > 0 || arena.unsyncedWins > 0 || arena.unsyncedBoomboxSecs > 0;
+  const connected = Boolean(pass && passView?.key);
+  const needsMint = connected && !arena.passObjectId;
+  const needsSync = connected && Boolean(arena.passObjectId) && hasUnsynced;
+  const canConnect = Boolean(pass && passView?.passkeys && !passView?.key && hasUnsynced);
+  const showReceiptRow = Boolean(receiptUrl || needsMint || needsSync || canConnect);
+
+  const onMintPass = async () => {
+    if (!pass) return;
+    setBusy(true);
+    setNotice(null);
+    const res = await mintPassNFT(pass, me?.name || arena.callsign);
+    setBusy(false);
+    setNotice({ ok: res.ok, text: res.message, explorerUrl: res.explorerUrl });
+  };
+
+  const onSyncPass = async () => {
+    if (!pass) return;
+    setBusy(true);
+    setNotice(null);
+    const res = await syncMatchStats(pass);
+    setBusy(false);
+    setNotice({ ok: res.ok, text: res.message, explorerUrl: res.explorerUrl });
+  };
+
+  const onConnectPass = async () => {
+    if (!pass) return;
+    setBusy(true);
+    setNotice(null);
+    await pass.create();
+    setBusy(false);
+  };
+
+  const working = busy || passView?.working !== null;
+
   return (
     <div className={`results ${teams ? 'is-teams' : ''}`}>
       <div className="results-head">
@@ -61,13 +104,41 @@ export function Results({ board, teams, localId, nextIn, receiptBlobId, receiptU
         </div>
       </div>
       <div className="sign">{teams ? <TeamTables players={board} localId={localId} teams={teams} /> : <ScoreTable players={board} localId={localId} />}</div>
-      {receiptUrl && (
+      {showReceiptRow && (
         <div className="walrus-row">
-          <a className="walrus-receipt" href={receiptUrl} target="_blank" rel="noopener noreferrer">
-            <b>Walrus Match Receipt</b>
-            {receiptBlobId && <code>{receiptBlobId.slice(0, 12)}…</code>}
-          </a>
+          {receiptUrl && (
+            <a className="walrus-receipt" href={receiptUrl} target="_blank" rel="noopener noreferrer">
+              <b>Walrus Match Receipt</b>
+              {receiptBlobId && <code>{receiptBlobId.slice(0, 12)}…</code>}
+            </a>
+          )}
+          {needsMint && (
+            <button type="button" className="results-pass-btn" disabled={working} onClick={() => void onMintPass()}>
+              {busy ? 'Minting LiftPassNFT…' : 'Mint LiftPassNFT (0 SUI)'}
+            </button>
+          )}
+          {needsSync && (
+            <button type="button" className="results-pass-btn is-sync" disabled={working} onClick={() => void onSyncPass()}>
+              {busy ? 'Syncing to Sui…' : 'Sync Match to Sui Lift Pass'}
+            </button>
+          )}
+          {canConnect && (
+            <button type="button" className="results-pass-btn" disabled={working} onClick={() => void onConnectPass()}>
+              {busy ? 'Unlocking Passkey…' : 'Connect Passkey to Sync'}
+            </button>
+          )}
         </div>
+      )}
+      {notice && (
+        <p className={`results-pass-status ${notice.ok ? 'is-ok' : 'is-err'}`} role="status">
+          {notice.text}
+          {notice.explorerUrl && (
+            <>
+              {' '}
+              <a href={notice.explorerUrl} target="_blank" rel="noopener noreferrer">SuiScan ↗</a>
+            </>
+          )}
+        </p>
       )}
       <div className="row">
         <Button kind="main" disabled={nextIn !== null} onClick={onAgain}>{nextIn !== null ? `Next match in ${nextIn}` : 'Play again'}</Button>

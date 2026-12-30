@@ -23,8 +23,18 @@
 .pass-stats dd { font: 400 20px/1.1 var(--display); color: var(--ink); }
 .pass-arena-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .pass-arena-actions .btn { padding: 8px 6px; font-size: 13px; min-height: 36px; }
-.pass-id-input { display: grid; gap: 3px; font-size: 12px; font-weight: 800; color: #36495a; }
-.pass-id-input input { padding: 6px 8px; border: 2px solid #b5c6d4; border-radius: 4px; background: var(--snow); font: 500 12px ui-monospace, Menlo, monospace; color: var(--ink); user-select: text; -webkit-user-select: text; }
+.pass-nft-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 6px; background: var(--snow); font-size: 12.5px; font-weight: 700; color: #2b4052; }
+.pass-nft-status code { font: 600 12px ui-monospace, Menlo, monospace; color: #0e6b4a; }
+.pass-wallet-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.pass-addr { padding: 3px 8px; border-radius: 5px; background: #e8eef3; font: 600 12.5px ui-monospace, Menlo, monospace; color: #2c3e50; user-select: text; -webkit-user-select: text; }
+.pass-dropin { width: 100%; min-height: 52px; font-size: 22px; }
+.pass-explorer { color: #0c5d82; font-weight: 800; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.pass-explorer:hover { color: #1680b0; }
+.pass-footer-actions { display: grid; gap: 6px; margin-top: 10px; }
+.pass-footer-actions .pass-close { margin-top: 0; }
+.pass-skip { justify-self: center; min-height: 32px; padding: 2px 10px; border: 0; background: none; color: var(--snow); font-size: 14px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; opacity: 0.9; }
+.pass-skip:hover { opacity: 1; }
+.pass-lofi label input { font: 600 14px ui-monospace, Menlo, monospace; }
 .glacier-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: linear-gradient(90deg, #0c5d82, #17a4cc); color: #f2fdff; font-size: 12px; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; box-shadow: 0 0 0 1px rgb(168 242 255 / 0.55) inset; }
 .pass-hole { position: absolute; left: 50%; top: 12px; width: 64px; height: 13px; margin-left: -32px; border-radius: 7px; background: #27384c; }
 .pass-body { display: grid; gap: 14px; padding: 20px 26px 24px; font-size: 16px; }
