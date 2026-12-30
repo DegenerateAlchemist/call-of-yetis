@@ -22,3 +22,5 @@ tools/yeti/clips/
 # voice service key, never commit
 ai84-key.txt
 *-key.txt
+.vercel
+.env*

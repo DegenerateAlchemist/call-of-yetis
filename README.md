@@ -19,7 +19,7 @@ Controls: `WASD` or arrows to move, mouse to look, left click to fire, right cli
 
 ## Sui & Walrus integration
 
-- **Lift Pass Wallet (`src/pass/`, `src/ui/PassOffice.tsx`)**: WebAuthn passkey wallet (plus optional Google zkLogin via Enoki) on Sui testnet. Passkeys bind to the deployed hostname.
+- **Lift Pass Wallet (`src/pass/`, `src/ui/PassOffice.tsx`)**: WebAuthn passkey wallet on Sui testnet. Passkeys bind to the deployed hostname.
 - **Evolving LiftPassNFT (`move/sources/arena.move`)**: Mint your pass on-chain and record match stats (`kills`, `wins`, `boombox_secs`). Your rank progresses from `Rookie` -> `Powder` -> `Alpine` -> `Apex`, unlocking the crystalline **Glacier** first-person weapon skin (`wins >= 1` or `kills >= 5`, or via a read-only Sui mainnet `$LOFI` holder check).
 - **Match Stakes Escrow (`move/sources/arena.move`)**: Lock testnet SUI into a shared `MatchStake` pool settled by the match server referee (`create_stake`, `join_stake`, `settle_stake`, `cancel_stake`).
 - **Zero-SUI Resort Gas Booth (`server/gasBooth.ts`, `src/pass/booth.ts`)**: Co-signs `mint_pass`, `record_match` and `cancel_stake` transactions using Sui address-balance gas (`payment: []`) when `BOOTH_SIGNER_KEY` is configured on the server.
@@ -43,7 +43,7 @@ For split hosting (Railway backend + Vercel frontend), set `VITE_API_URL=https:/
 move/           Sui Move package (arena.move: LiftPassNFT + MatchStake) and bytecode
 server/         Authoritative WebSocket match server, bots, GasBooth and Walrus archive
 src/game/       Babylon.js world builder, first-person viewmodel, actors, FX and intro film
-src/pass/       Passkey/zkLogin Lift Pass wallet, arena PTB builders and GasBooth client
+src/pass/       Passkey Lift Pass wallet, arena PTB builders and GasBooth client
 src/shared/     Shared map geometry, collision, bot nav, weapons and protocol types
 src/ui/         Lobby, HUD, Pass Office, results overlay and mobile touch controls
 tests/          Automated map, room, pass and arena tests

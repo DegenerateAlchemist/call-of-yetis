@@ -2,14 +2,12 @@ import { BrowserPasskeyProvider, PasskeyKeypair, findCommonPublicKey } from '@my
 import type { SuiGrpcClient } from '@mysten/sui/grpc';
 import type { Transaction } from '@mysten/sui/transactions';
 import { fromBase64, toBase64 } from '@mysten/sui/utils';
-import type { PassSettings } from '../../server/pass';
 
-/** Unified transaction signer backed by either a WebAuthn passkey or an Enoki zkLogin session. */
+/** WebAuthn passkey transaction signer. */
 export interface PassKey {
-  readonly kind: 'passkey' | 'google';
+  readonly kind: 'passkey';
   readonly address: string;
   sign(tx: Transaction): Promise<{ bytes: string; signature: string }>;
-  release?(): void;
 }
 
 const SAVED = 'coy_pass_key';
@@ -69,28 +67,4 @@ export class DeviceKey implements PassKey {
       authenticatorSelection: { authenticatorAttachment: undefined, residentKey: 'required', userVerification: 'required' },
     });
   }
-}
-
-/** Initializes an Enoki zkLogin wallet connector for Google OAuth on the configured Sui network. */
-export async function googleDesk({ google, network }: PassSettings, client: SuiGrpcClient) {
-  if (!google) return null;
-  const [{ registerEnokiWallets }, { signTransaction }] = await Promise.all([import('@mysten/enoki'), import('@mysten/wallet-standard')]);
-  const wallet = registerEnokiWallets({
-    apiKey: google.enokiKey,
-    providers: { google: { clientId: google.clientId, redirectUrl: `${location.origin}/pass-ok.html` } },
-    clients: [client],
-    getCurrentNetwork: () => network,
-  }).wallets.google;
-  if (!wallet) return null;
-
-  return async (silent = false): Promise<PassKey | null> => {
-    const [account] = (await wallet.features['standard:connect'].connect(silent ? { silent } : undefined)).accounts;
-    if (!account) return null;
-    return {
-      kind: 'google',
-      address: account.address,
-      sign: (tx) => signTransaction(wallet, { account, chain: `sui:${network}`, transaction: { toJSON: () => tx.toJSON({ client }) } }),
-      release: () => void wallet.features['standard:disconnect'].disconnect(),
-    };
-  };
 }

@@ -154,7 +154,7 @@ function Pass({ pass, name }: { pass: LiftPass; name: string }) {
   );
 }
 
-/** Unauthenticated state: passkey creation/recovery and optional Google zkLogin entrypoints. */
+/** Unauthenticated state: passkey creation and recovery entrypoints. */
 function Counter({ pass, v }: { pass: LiftPass; v: PassView }) {
   const off = v.working !== null;
   const arena = useSyncExternalStore(subscribeArenaStats, getArenaStats);
@@ -164,11 +164,10 @@ function Counter({ pass, v }: { pass: LiftPass; v: PassView }) {
       {arena.glacierSkin && <p className="glacier-badge">Glacier Skin Active</p>}
       <div className="pass-doors">
         {v.passkeys && <Button kind="main" disabled={off} onClick={() => void pass.create()}>{v.returning ? 'Unlock Passkey' : 'Create Passkey'}</Button>}
-        {v.google && <Button disabled={off} onClick={() => void pass.withGoogle()}>Sign in with Google</Button>}
       </div>
-      {!v.passkeys && !v.google && <p>Requires an HTTPS browser with WebAuthn support.</p>}
+      {!v.passkeys && <p>Requires an HTTPS browser with WebAuthn support.</p>}
       {v.passkeys && !v.returning && <button type="button" className="pass-text" disabled={off} onClick={() => void pass.recover()}>Link existing Passkey</button>}
-      <p className="pass-small">{v.working ?? (v.google ? 'Passkeys and Google zkLogin resolve to separate Sui addresses.' : 'Hardware-backed passkey - keep a backup in your password manager; lost keys cannot be reissued.')}</p>
+      <p className="pass-small">{v.working ?? 'Hardware-backed passkey - keep a backup in your password manager; lost keys cannot be reissued.'}</p>
     </>
   );
 }

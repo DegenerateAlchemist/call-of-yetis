@@ -2,7 +2,7 @@ import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { Transaction, TransactionDataBuilder } from '@mysten/sui/transactions';
 import { fromBase64, isValidSuiAddress } from '@mysten/sui/utils';
 import type { PassSettings } from '../../server/pass';
-import { DeviceKey, googleDesk, type PassKey } from './keys';
+import { DeviceKey, type PassKey } from './keys';
 import { toMist, toSui } from './amount';
 import { BoothOfflineError, coSignAtBooth, fetchBoothPayer } from './booth';
 
@@ -16,7 +16,6 @@ export interface PassView {
   readonly network: PassSettings['network'];
   readonly passkeys: boolean;
   readonly returning: boolean;
-  readonly google: boolean;
   readonly key: { kind: PassKey['kind']; address: string } | null;
   readonly balance: bigint | null;
   /** Cumulative clean-water sponsorship recorded in this browser (MIST). */
@@ -30,7 +29,6 @@ export class LiftPass {
   private readonly client: SuiGrpcClient;
   private readonly watchers = new Set<() => void>();
   private key: PassKey | null = null;
-  private google: Awaited<ReturnType<typeof googleDesk>> = null;
   private state: PassView;
 
   static async issue() {
@@ -38,20 +36,19 @@ export class LiftPass {
     const settings = (await fetch(`${apiBase}/api/pass`).then((r) => (r.ok ? r.json() : Promise.reject(new Error('Pass terminal offline. Retry shortly.'))))) as PassSettings;
     const pass = new LiftPass(settings);
     try {
-      pass.google = await googleDesk(settings, pass.client);
       const last = localStorage.getItem(LAST);
-      pass.key = last === 'passkey' ? DeviceKey.saved(pass.client) : last === 'google' && pass.google ? await pass.google(true) : null;
+      pass.key = last === 'passkey' ? DeviceKey.saved(pass.client) : null;
     } catch (e) {
       console.warn('Skipped session restore:', e);
     }
-    pass.set({ google: !!pass.google });
+    pass.set({});
     void pass.refresh();
     return pass;
   }
 
   private constructor({ network }: PassSettings) {
     this.client = new SuiGrpcClient({ network, baseUrl: `https://fullnode.${network}.sui.io:443` });
-    this.state = { network, passkeys: DeviceKey.supported, returning: !!DeviceKey.saved(this.client), google: false, key: null, balance: null, water: given(), working: null, problem: null };
+    this.state = { network, passkeys: DeviceKey.supported, returning: !!DeviceKey.saved(this.client), key: null, balance: null, water: given(), working: null, problem: null };
   }
 
   readonly watch = (f: () => void) => {
@@ -84,7 +81,6 @@ export class LiftPass {
 
   readonly create = () => this.enter('Waiting for passkey confirmation…', async () => DeviceKey.saved(this.client) ?? DeviceKey.create(this.client));
   readonly recover = () => this.enter('Waiting for passkey confirmation…', () => DeviceKey.recover(this.client));
-  readonly withGoogle = () => this.enter('Waiting for Google sign-in…', async () => this.google!());
 
   private async enter(working: string, open: () => Promise<PassKey | null>) {
     const ok = await this.during(working, async () => {
@@ -98,7 +94,6 @@ export class LiftPass {
   }
 
   readonly handIn = () => {
-    this.key?.release?.();
     this.key = null;
     remember(LAST, null);
     this.set({ balance: null, problem: null });
@@ -131,7 +126,7 @@ export class LiftPass {
   });
 
   private signingPrompt() {
-    return this.key?.kind === 'google' ? 'Confirming via Google…' : 'Waiting for passkey confirmation…';
+    return 'Waiting for passkey confirmation…';
   }
 
   private async transfer(mist: bigint, to: string) {

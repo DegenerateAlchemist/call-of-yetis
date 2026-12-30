@@ -14,8 +14,7 @@ test('amounts go to MIST and back without losing a digit', () => {
   assert.equal(toSui(0n), '0');
 });
 
-test('only a public Enoki key ever reaches the browser', () => {
-  assert.deepEqual(passSettings({}), { network: 'mainnet', google: null });
-  assert.equal(passSettings({ PASS_GOOGLE_CLIENT_ID: 'a', PASS_ENOKI_KEY: 'enoki_private_x' }).google, null);
-  assert.deepEqual(passSettings({ PASS_NETWORK: 'testnet', PASS_GOOGLE_CLIENT_ID: 'a', PASS_ENOKI_KEY: 'enoki_public_x' }), { network: 'testnet', google: { clientId: 'a', enokiKey: 'enoki_public_x' } });
+test('passSettings resolves configured Sui network', () => {
+  assert.deepEqual(passSettings({}), { network: 'mainnet' });
+  assert.deepEqual(passSettings({ PASS_NETWORK: 'testnet' }), { network: 'testnet' });
 });
