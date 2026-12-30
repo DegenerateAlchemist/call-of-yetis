@@ -259,8 +259,8 @@ export default function App() {
   const play = useCallback(() => {
     soundFX.unlock();
     goFullscreen();
-    setStage(filmOff() ? 'briefing' : 'film');
-  }, []);
+    setStage(profile.mode === 'frontline' && !filmOff() ? 'film' : 'briefing');
+  }, [profile.mode]);
   const deploy = useCallback(() => setStage('match'), []);
   const leave = useCallback(() => setStage('lobby'), []);
   const resume = useCallback(() => (isTouch ? game?.enableTouch() : game?.capture()), [game]);
