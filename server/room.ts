@@ -215,6 +215,7 @@ export class Room {
     player.stance = 'stand';
     player.shieldUntil = Date.now() + SHIELD_MS;
     player.shielded = true;
+    player.history = [];
     if (player.brain) {
       player.brain.route = [];
       player.brain.targetId = undefined;
@@ -231,12 +232,13 @@ export class Room {
     const jump = Math.hypot(msg.position.x - player.position.x, msg.position.z - player.position.z);
     if (!player.ready) {
       // ignore stale packets from before the respawn
-      if (jump > 3) return;
+      if (jump > 6) return;
       player.ready = true;
       player.shieldUntil = now + SHIELD_MS;
     } else {
-      const allowed = (MAX_SPEED * Math.min(1000, now - player.lastStateAt)) / 1000 + 0.8;
-      if (jump > allowed) return;
+      const elapsed = Math.max(200, Math.min(2000, now - player.lastStateAt));
+      const allowed = (MAX_SPEED * elapsed) / 1000 + 3.5;
+      if (jump > Math.max(allowed, 24)) return;
     }
     player.lastStateAt = now;
     const clamp = (v: number) => Math.max(-WALK_LIMIT, Math.min(WALK_LIMIT, v));
@@ -306,6 +308,11 @@ export class Room {
     const all = [...this.players.values()];
     for (const p of all) {
       p.shielded = this.phase !== 'live' || now < p.shieldUntil;
+      if (p.alive) {
+        if (!p.history) p.history = [];
+        p.history.push({ at: now, x: p.position.x, y: p.position.y, z: p.position.z, stance: p.stance });
+        if (p.history.length > 8) p.history.shift();
+      }
       if (!p.alive) {
         if (this.phase === 'live' && now >= p.respawnAt) this.spawn(p);
         continue;

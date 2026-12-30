@@ -1,6 +1,14 @@
 import type { WebSocket } from 'ws';
 import type { PlayerState } from '../src/shared/types';
 
+export interface PoseSample {
+  at: number;
+  x: number;
+  y: number;
+  z: number;
+  stance: PlayerState['stance'];
+}
+
 export interface ServerPlayer extends PlayerState {
   lastShotAt: number;
   respawnAt: number;
@@ -10,6 +18,7 @@ export interface ServerPlayer extends PlayerState {
   /** false until the client reports in from its new spawn; until then it cannot be seen or shot */
   ready: boolean;
   lastStateAt: number;
+  history?: PoseSample[];
   ws?: WebSocket;
   resume?: string;
   disconnectedAt?: number;

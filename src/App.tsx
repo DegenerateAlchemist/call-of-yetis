@@ -267,6 +267,10 @@ export default function App() {
   const again = useCallback(() => { setBoard(null); resume(); }, [resume]);
 
   const me = snapshot?.players.find((p) => p.id === localId) ?? null;
+  const connecting = inMatch && (link === 'connecting' || (link === 'open' && !me));
+  useEffect(() => {
+    if (stage === 'match' && locked && (link !== 'open' || !me)) game?.release();
+  }, [stage, locked, link, me, game]);
   const resting = snapshot?.phase === 'intermission';
   return (
     <div className="app">
@@ -285,7 +289,7 @@ export default function App() {
           {isTouch && locked && !board && !showScores && snapshot?.phase !== 'halftime' && <TouchControls touch={game.touch} aiming={aiming} onScores={() => setShowScores(true)} onPause={() => game.release()} />}
           {isTouch && showScores && !board && <button type="button" className="close-scores" aria-label="Close scores" onClick={() => setShowScores(false)} />}
           {showScores && snapshot && !board && <Scoreboard players={rank(snapshot.players)} localId={localId} seconds={snapshot.timeRemainingSec} teams={snapshot.teams} />}
-          {!board && (!locked || link === 'lost') && <Pause key={String(played)} first={!played} waiting={snapshot?.phase === 'waiting'} touch={isTouch} lost={link === 'lost'} onResume={resume} onLeave={leave} />}
+          {!board && (!locked || link !== 'open' || !me) && <Pause key={String(played)} first={!played} waiting={snapshot?.phase === 'waiting'} touch={isTouch} lost={link === 'lost'} connecting={connecting} onResume={resume} onLeave={leave} />}
           {board && <Results board={board.players} teams={board.teams} localId={localId} nextIn={resting ? snapshot!.timeRemainingSec : null} receiptBlobId={board.receiptBlobId} receiptUrl={board.receiptUrl} onAgain={again} onLeave={leave} />}
         </>
       )}

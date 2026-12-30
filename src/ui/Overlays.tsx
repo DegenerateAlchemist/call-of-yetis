@@ -79,7 +79,7 @@ export function Results({ board, teams, localId, nextIn, receiptBlobId, receiptU
 
 const KEYS: Array<[string, string]> = [['W A S D or arrows', 'Move'], ['Mouse', 'Look'], ['Click', 'Fire'], ['Right click or Q', 'Aim'], ['Shift', 'Sprint'], ['Space', 'Jump and climb'], ['C', 'Crouch, or slide while sprinting'], ['R', 'Reload'], ['1, 2 or wheel', 'Switch weapon'], ['Tab', 'Scores']];
 
-export function Pause({ first, waiting, touch, lost, onResume, onLeave }: { first: boolean; waiting: boolean; touch: boolean; lost: boolean; onResume: () => void; onLeave: () => void }) {
+export function Pause({ first, waiting, touch, lost, connecting, onResume, onLeave }: { first: boolean; waiting: boolean; touch: boolean; lost: boolean; connecting?: boolean; onResume: () => void; onLeave: () => void }) {
   // browsers refuse to recapture the mouse for a second after Escape
   const [wait, setWait] = useState(!first && !touch);
   useEffect(() => {
@@ -87,13 +87,14 @@ export function Pause({ first, waiting, touch, lost, onResume, onLeave }: { firs
     const t = window.setTimeout(() => setWait(false), 1100);
     return () => window.clearTimeout(t);
   }, [wait]);
+  const blocked = wait || lost || !!connecting;
   return (
-    <div className="pause" onClick={(e) => first && !lost && e.target === e.currentTarget && onResume()}>
+    <div className="pause" onClick={(e) => first && !blocked && e.target === e.currentTarget && onResume()}>
       <div className="sign">
-        <h2>{lost ? 'Lost the connection' : first ? 'Ready?' : 'Paused'}</h2>
-        <p>{lost ? 'Trying to get you back in. Your score is safe for 20 seconds.' : first ? (waiting ? 'The match starts when you do.' : 'The match is on. You are safe for two seconds after you start.') : 'The match is still going.'}</p>
+        <h2>{lost ? 'Lost the connection' : connecting ? 'Joining match…' : first ? 'Ready?' : 'Paused'}</h2>
+        <p>{lost ? 'Trying to get you back in. Your score is safe for 20 seconds.' : connecting ? 'Connecting to the mountain server. Hang tight a second.' : first ? (waiting ? 'The match starts when you do.' : 'The match is on. You are safe for two seconds after you start.') : 'The match is still going.'}</p>
         <div className="row">
-          <Button kind="main" disabled={wait || lost} onClick={onResume}>{first ? (touch ? 'Tap to play' : 'Click to play') : 'Resume'}</Button>
+          <Button kind="main" disabled={blocked} onClick={onResume}>{connecting ? 'Connecting…' : first ? (touch ? 'Tap to play' : 'Click to play') : 'Resume'}</Button>
           <Button onClick={onLeave}>Leave match</Button>
         </div>
         {!touch && <dl>{KEYS.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
