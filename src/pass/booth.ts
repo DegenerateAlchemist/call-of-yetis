@@ -17,8 +17,8 @@ interface BoothSignReply {
 }
 
 function boothBase(): string {
-  const meta = import.meta as unknown as { env?: Record<string, string | undefined> };
-  return (meta.env?.VITE_API_URL || '').trim().replace(/\/+$/, '');
+  const raw = typeof import.meta !== 'undefined' && import.meta.env ? (import.meta.env.VITE_API_URL as string | undefined) : undefined;
+  return (raw || '').trim().replace(/\/+$/, '');
 }
 
 export async function fetchBoothPayer(fetchImpl: typeof fetch = fetch): Promise<string | null> {

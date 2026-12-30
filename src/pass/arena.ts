@@ -69,11 +69,11 @@ export function hasGlacierSkinUnlock(params: {
 
 /** Returns configured `VITE_ARENA_PACKAGE_ID` when published, or `null` for preview mode. */
 export function getArenaPackageId(envOverride?: Record<string, string | undefined>): string | null {
-  const raw =
-    envOverride?.VITE_ARENA_PACKAGE_ID ??
-    (typeof import.meta !== 'undefined'
-      ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_ARENA_PACKAGE_ID
-      : undefined);
+  const vitePkg =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? (import.meta.env.VITE_ARENA_PACKAGE_ID as string | undefined)
+      : undefined;
+  const raw = envOverride ? envOverride.VITE_ARENA_PACKAGE_ID : vitePkg;
   const trimmed = raw?.trim() ?? '';
   if (!trimmed || /^0x0+$/.test(trimmed)) return null;
   if (!/^0x[0-9a-fA-F]{1,64}$/.test(trimmed)) return null;
