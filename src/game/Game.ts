@@ -473,6 +473,7 @@ export class Game {
 
   private updateMatch(dt: number, now: number) {
     const { body, input } = this;
+    input.pollGamepad(dt);
     const spec = WEAPONS[this.weapon];
     const sens = 0.0021 * (this.camera.fov / HIP_FOV);
     if (input.locked && this.alive) {

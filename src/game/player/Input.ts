@@ -8,7 +8,7 @@ export interface InputActions {
   lockChanged(locked: boolean): void;
 }
 
-/** Keyboard, mouse and touch, reduced to a stick, a look delta and a trigger. */
+/** Keyboard, mouse, touch and gamepad, reduced to a stick, a look delta and a trigger. */
 export class Input {
   locked = false;
   trigger = false;
@@ -17,6 +17,12 @@ export class Input {
   private readonly keys = new Set<string>();
   private touchX = 0;
   private touchY = 0;
+  private padX = 0;
+  private padY = 0;
+  private padSprint = false;
+  private padFire = false;
+  private padAim = false;
+  private readonly padPrev = new Map<number, boolean>();
   private readonly abort = new AbortController();
   private touchMode = false;
 
@@ -49,13 +55,76 @@ export class Input {
   /** right, forward */
   get stick(): [number, number] {
     const k = (...codes: string[]) => (codes.some((c) => this.keys.has(c)) ? 1 : 0);
-    const x = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') + this.touchX;
-    const y = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') + this.touchY;
+    const x = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') + this.touchX + this.padX;
+    const y = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') + this.touchY + this.padY;
     return [Math.max(-1, Math.min(1, x)), Math.max(-1, Math.min(1, y))];
   }
 
   get sprint() {
-    return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || (this.touchY > 0.75 && this.touchMode);
+    return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.padSprint || (this.touchY > 0.75 && this.touchMode);
+  }
+
+  /** Polls the first connected standard gamepad each frame (Left stick move, Right stick look, R2 fire, L2 aim, A jump, B crouch, X reload, Y swap, L3 sprint). */
+  pollGamepad(dt: number) {
+    if (!this.locked || typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    const pads = navigator.getGamepads();
+    let pad: Gamepad | null = null;
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i] && pads[i]!.connected) { pad = pads[i]; break; }
+    }
+    if (!pad) {
+      if (this.padFire) { this.padFire = false; this.trigger = false; }
+      if (this.padAim) { this.padAim = false; this.act.aim(false); }
+      this.padX = this.padY = 0;
+      this.padSprint = false;
+      return;
+    }
+
+    const dead = (v: number, dz = 0.16) => {
+      const a = Math.abs(v);
+      return a <= dz ? 0 : Math.sign(v) * Math.pow((a - dz) / (1 - dz), 1.35);
+    };
+    const btn = (idx: number) => {
+      const b = pad!.buttons[idx];
+      return !!b && (b.pressed || b.value > 0.35);
+    };
+    const edge = (idx: number) => {
+      const down = btn(idx);
+      const was = this.padPrev.get(idx) ?? false;
+      this.padPrev.set(idx, down);
+      return down && !was;
+    };
+
+    const lx = dead(pad.axes[0] ?? 0);
+    const ly = dead(-(pad.axes[1] ?? 0));
+    this.padX = lx;
+    this.padY = ly;
+    this.padSprint = btn(10) || ly > 0.85;
+
+    const rx = dead(pad.axes[2] ?? 0, 0.14);
+    const ry = dead(pad.axes[3] ?? 0, 0.14);
+    if (rx || ry) {
+      const speed = 1350 * dt;
+      this.lookX += rx * speed;
+      this.lookY += ry * speed;
+    }
+
+    const fireNow = btn(7);
+    if (fireNow !== this.padFire) {
+      this.padFire = fireNow;
+      this.trigger = fireNow;
+    }
+    const aimNow = btn(6);
+    if (aimNow !== this.padAim) {
+      this.padAim = aimNow;
+      this.act.aim(aimNow);
+    }
+
+    if (edge(0)) this.act.jump();
+    if (edge(1)) this.act.crouch();
+    if (edge(2)) this.act.reload();
+    if (edge(3) || edge(5) || edge(4)) this.act.weapon('next');
+    if (edge(9)) this.free();
   }
 
   capture() {
@@ -103,6 +172,11 @@ export class Input {
     this.keys.clear();
     this.trigger = false;
     this.touchX = this.touchY = 0;
+    this.padX = this.padY = 0;
+    this.padSprint = false;
+    this.padFire = false;
+    this.padAim = false;
+    this.padPrev.clear();
     this.act.aim(false);
   }
 
